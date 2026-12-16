@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Araç Paneli</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root{
+    --bg:#000;
+    --card: rgba(255,255,255,0.08);
+    --text:#fff;
+    --muted:#9a9a9a;
+    --accent:#0a84ff;
+  }
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;
+    overscroll-behavior:none;}
+  body{box-sizing:border-box;padding:env(safe-area-inset-top,0) 16px env(safe-area-inset-bottom,0) 16px;}
+  .dashboard{display:flex;gap:16px;width:100%;height:100vh;box-sizing:border-box;padding-top:16px;}
+  .map-panel{flex:0 0 62%;border-radius:24px;overflow:hidden;position:relative;background:#222;min-width:0;}
+  #map{width:100%;height:100%;}
+  .right-panel{flex:1;display:flex;flex-direction:column;gap:16px;min-width:0;}
+  .card{background:var(--card);border-radius:20px;padding:16px;box-sizing:border-box;}
+  .shortcut-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+  .shortcut-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+    min-height:72px;background:var(--card);border-radius:16px;color:var(--text);
+    text-decoration:none;font-size:13px;}
+  .shortcut-btn .ic{font-size:24px;}
+  .player-card{display:flex;flex-direction:column;gap:12px;}
+  .player-row{display:flex;align-items:center;gap:12px;}
+  .art{width:52px;height:52px;border-radius:8px;background:#333;display:flex;align-items:center;
+    justify-content:center;flex-shrink:0;font-size:22px;}
+  .meta{min-width:0;flex:1;}
+  .meta .title{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .meta .artist{color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  audio{width:100%;}
+  .controls{display:flex;justify-content:center;align-items:center;gap:28px;}
+  .controls button{background:none;border:none;color:var(--text);font-size:22px;padding:6px 10px;cursor:pointer;}
+  .clock-card .date{color:var(--accent);font-weight:700;font-size:13px;text-transform:uppercase;}
+  .clock-card .time{font-size:30px;font-weight:700;margin-top:4px;}
+  .recenter-btn{position:absolute;bottom:16px;right:16px;background:rgba(0,0,0,0.65);border:none;
+    color:#fff;width:46px;height:46px;border-radius:23px;font-size:20px;}
+  input[type=file]{display:none;}
+  .note{color:var(--muted);font-size:11.5px;margin-top:4px;line-height:1.4;}
+  .leaflet-control-attribution{font-size:9px;}
+</style>
+</head>
+<body>
+<div class="dashboard">
+
+  <div class="map-panel">
+    <div id="map"></div>
+    <button class="recenter-btn" onclick="recenter()">⌖</button>
+  </div>
+
+  <div class="right-panel">
+
+    <div class="card clock-card">
+      <div class="date" id="dateLine">—</div>
+      <div class="time" id="timeLine">--:--</div>
+    </div>
+
+    <div class="card">
+      <div class="shortcut-grid">
+        <a class="shortcut-btn" href="tel://"><span class="ic">📞</span><span>Telefon</span></a>
+        <a class="shortcut-btn" href="sms://"><span class="ic">💬</span><span>Mesajlar</span></a>
+        <a class="shortcut-btn" href="maps://"><span class="ic">🗺️</span><span>Haritalar</span></a>
+        <a class="shortcut-btn" href="music://"><span class="ic">🎵</span><span>Müzik</span></a>
+      </div>
+    </div>
+
+    <div class="card player-card">
+      <div class="player-row">
+        <div class="art" id="art">🎵</div>
+        <div class="meta">
+          <div class="title" id="trackTitle">Parça seçilmedi</div>
+          <div class="artist" id="trackArtist">—</div>
+        </div>
+      </div>
+      <audio id="audioEl" controls></audio>
+      <div class="controls">
+        <button onclick="document.getElementById('fileInput').click()" title="Dosya seç">📂</button>
+        <button onclick="togglePlay()" id="playBtn">▶️</button>
+      </div>
+      <input type="file" id="fileInput" accept="audio/*" multiple>
+      <div class="note">
+        Bu sayfa, Apple'ın güvenlik kısıtlaması nedeniyle iPad'inizin kendi Müzik kütüphanesine
+        doğrudan erişemez. 📂 ile kendi ses dosyalarınızı seçip çalabilir, ya da yukarıdaki
+        "Müzik" kısayoluyla gerçek Müzik uygulamasını açabilirsiniz.
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+  // --- Saat / Tarih ---
+  function updateClock(){
+    const now = new Date();
+    document.getElementById('dateLine').textContent =
+      now.toLocaleDateString('tr-TR', { weekday:'long', day:'numeric', month:'long' });
+    document.getElementById('timeLine').textContent =
+      now.toLocaleTimeString('tr-TR', { hour:'2-digit', minute:'2-digit' });
+  }
+  updateClock();
+  setInterval(updateClock, 15000);
+
+  // --- Harita (OpenStreetMap, internet gerektirir) ---
+  const map = L.map('map', { zoomControl:false }).setView([37.8746, 32.4932], 13); // Konya varsayılan merkez
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+
+  let userMarker = null;
+  function placeUser(lat, lng, recenterMap){
+    const latlng = [lat, lng];
+    if(userMarker){ userMarker.setLatLng(latlng); }
+    else { userMarker = L.circleMarker(latlng, {radius:8, color:'#0a84ff', weight:3, fillColor:'#0a84ff', fillOpacity:1}).addTo(map); }
+    if(recenterMap) map.setView(latlng, 16);
+  }
+  function recenter(){
+    if(!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      pos => placeUser(pos.coords.latitude, pos.coords.longitude, true),
+      err => console.warn('Konum alınamadı:', err.message),
+      { enableHighAccuracy:true }
+    );
+  }
+  if(navigator.geolocation){
+    navigator.geolocation.watchPosition(
+      pos => placeUser(pos.coords.latitude, pos.coords.longitude, !userMarker),
+      err => console.warn(err.message),
+      { enableHighAccuracy:true }
+    );
+  }
+
+  // --- Basit müzik çalar (kullanıcının kendi dosyaları) ---
+  const audioEl = document.getElementById('audioEl');
+  const fileInput = document.getElementById('fileInput');
+  let playlist = [], currentIndex = 0;
+
+  fileInput.addEventListener('change', (e) => {
+    playlist = Array.from(e.target.files);
+    currentIndex = 0;
+    loadTrack();
+  });
+  function loadTrack(){
+    if(!playlist[currentIndex]) return;
+    const file = playlist[currentIndex];
+    audioEl.src = URL.createObjectURL(file);
+    document.getElementById('trackTitle').textContent = file.name.replace(/\.[^/.]+$/, "");
+    document.getElementById('trackArtist').textContent = 'Yerel dosya';
+  }
+  function togglePlay(){
+    if(audioEl.paused){ audioEl.play(); document.getElementById('playBtn').textContent='⏸️'; }
+    else { audioEl.pause(); document.getElementById('playBtn').textContent='▶️'; }
+  }
+  audioEl.addEventListener('ended', () => {
+    if(currentIndex < playlist.length - 1){ currentIndex++; loadTrack(); audioEl.play(); }
+  });
+</script>
+</body>
+</html>
