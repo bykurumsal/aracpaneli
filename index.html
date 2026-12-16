@@ -20,8 +20,8 @@
   .dashboard{display:flex;gap:16px;width:100%;height:100vh;box-sizing:border-box;padding-top:16px;}
   .map-panel{flex:0 0 62%;border-radius:24px;overflow:hidden;position:relative;background:#222;min-width:0;}
   #map{width:100%;height:100%;}
-  .right-panel{flex:1;display:flex;flex-direction:column;gap:16px;min-width:0;}
-  .card{background:var(--card);border-radius:20px;padding:16px;box-sizing:border-box;}
+  .right-panel{flex:1;display:flex;flex-direction:column;gap:16px;min-width:0;overflow-y:auto;}
+  .card{background:var(--card);border-radius:20px;padding:16px;box-sizing:border-box;flex-shrink:0;}
   .shortcut-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
   .shortcut-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
     min-height:72px;background:var(--card);border-radius:16px;color:var(--text);
@@ -52,9 +52,20 @@
   .search-bar input::placeholder{color:#9a9a9a;}
   .search-bar button{border:none;border-radius:14px;background:var(--accent);color:#fff;
     font-size:18px;padding:0 16px;}
-  .directions-btn{position:absolute;top:66px;left:12px;z-index:500;display:none;
-    border:none;border-radius:14px;background:rgba(20,20,20,0.85);color:#fff;
+  .directions-btn{position:absolute;top:66px;left:12px;right:12px;z-index:500;display:none;
+    gap:8px;}
+  .directions-btn button{flex:1;border:none;border-radius:14px;background:rgba(20,20,20,0.85);color:#fff;
     font-size:13px;padding:10px 14px;}
+
+  .nav-card{display:none;flex-direction:column;gap:8px;}
+  .nav-card .nav-instruction{font-size:17px;font-weight:700;line-height:1.3;}
+  .nav-card .nav-sub{color:var(--muted);font-size:13px;}
+  .nav-steps{max-height:140px;overflow-y:auto;font-size:13px;color:var(--muted);
+    border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;}
+  .nav-steps div{padding:4px 0;}
+  .nav-steps .active-step{color:#fff;font-weight:600;}
+  .stop-nav-btn{align-self:flex-start;border:none;border-radius:12px;background:rgba(255,59,48,0.2);
+    color:#ff6961;font-size:12px;padding:8px 12px;margin-top:4px;}
 </style>
 </head>
 <body>
@@ -66,7 +77,10 @@
              onkeydown="if(event.key==='Enter') searchAddress()">
       <button onclick="searchAddress()">🔍</button>
     </div>
-    <button class="directions-btn" id="directionsBtn" onclick="openDirections()">📍 Yol Tarifi Al (Haritalar'a geç)</button>
+    <div class="directions-btn" id="directionsBtnWrap">
+      <button onclick="startNavigation()">🧭 Yol Tarifi Al (bu ekranda)</button>
+      <button onclick="openInAppleMaps()">↗️ Apple Haritalar</button>
+    </div>
     <div id="map"></div>
     <button class="recenter-btn" onclick="recenter()">⌖</button>
   </div>
@@ -78,17 +92,22 @@
       <div class="time" id="timeLine">--:--</div>
     </div>
 
+    <div class="card nav-card" id="navCard">
+      <div class="nav-instruction" id="navInstruction">—</div>
+      <div class="nav-sub" id="navSub">—</div>
+      <div class="nav-steps" id="navSteps"></div>
+      <button class="stop-nav-btn" onclick="stopNavigation()">Yol tarifini bitir</button>
+    </div>
+
     <div class="card">
       <div class="shortcut-grid">
         <a class="shortcut-btn" href="tel://"><span class="ic">📞</span><span>Telefon</span></a>
-        <a class="shortcut-btn" href="sms://"><span class="ic">💬</span><span>Mesajlar</span></a>
         <a class="shortcut-btn" href="maps://"><span class="ic">🗺️</span><span>Haritalar'ı Aç</span></a>
-        <a class="shortcut-btn" href="music://"><span class="ic">🎵</span><span>Müzik Uyg.</span></a>
       </div>
       <div class="note" style="margin-top:10px;">
-        "Haritalar'ı Aç" ve "Müzik Uyg." butonları, gerçek Apple uygulamalarını açar —
-        bu yüzden bu sayfadan ayrılırsınız. Sayfada kalmak için haritada arama kutusunu,
-        müzik için aşağıdaki 📂 düğmesini kullanın.
+        "Telefon" araması web sayfasından yapılamaz, bu yüzden Telefon uygulamasını açar — bu kaçınılmaz
+        tek istisna. "Haritalar'ı Aç" sadece yedek; asıl arama ve yol tarifi zaten yukarıda, bu ekranda.
+        Müzik tamamen aşağıdaki oynatıcıdan, sayfadan hiç ayrılmadan çalışır.
       </div>
     </div>
 
@@ -117,6 +136,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
+  // --- Saat / Tarih ---
   function updateClock(){
     const now = new Date();
     document.getElementById('dateLine').textContent =
@@ -127,15 +147,20 @@
   updateClock();
   setInterval(updateClock, 15000);
 
+  // --- Harita ---
   const map = L.map('map', { zoomControl:false }).setView([37.8746, 32.4932], 13);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
 
   let userMarker = null;
+  let userLatLng = null;
+
   function placeUser(lat, lng, recenterMap){
+    userLatLng = { lat, lng };
     const latlng = [lat, lng];
     if(userMarker){ userMarker.setLatLng(latlng); }
     else { userMarker = L.circleMarker(latlng, {radius:8, color:'#0a84ff', weight:3, fillColor:'#0a84ff', fillOpacity:1}).addTo(map); }
     if(recenterMap) map.setView(latlng, 16);
+    checkRouteProgress();
   }
   function recenter(){
     if(!navigator.geolocation) return;
@@ -153,6 +178,7 @@
     );
   }
 
+  // --- Adres arama ---
   let destMarker = null;
   let lastDestination = null;
 
@@ -169,17 +195,135 @@
       destMarker.bindPopup(data[0].display_name).openPopup();
       map.setView([lat, lon], 15);
       lastDestination = { lat, lon, name: data[0].display_name };
-      document.getElementById('directionsBtn').style.display = 'block';
+      document.getElementById('directionsBtnWrap').style.display = 'flex';
     } catch(e){
       alert('Arama sırasında bir sorun oluştu, internet bağlantınızı kontrol edin.');
     }
   }
 
-  function openDirections(){
+  function openInAppleMaps(){
     if(!lastDestination) return;
     window.location.href = `https://maps.apple.com/?daddr=${lastDestination.lat},${lastDestination.lon}&dirflg=d`;
   }
 
+  // --- Rota / Yol Tarifi (sayfadan ayrılmadan, OSRM ücretsiz servisi ile) ---
+  let routeLine = null;
+  let navSteps = [];
+  let navStepIndex = 0;
+  let navActive = false;
+
+  function haversine(lat1, lon1, lat2, lon2){
+    const R = 6371000;
+    const toRad = d => d * Math.PI / 180;
+    const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLon/2)**2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+  }
+
+  function stepToTurkish(step){
+    const t = step.maneuver.type, m = step.maneuver.modifier, name = step.name || '';
+    const streetPart = name ? ` (${name})` : '';
+    if(t === 'depart') return 'Yola çıkın' + streetPart;
+    if(t === 'arrive') return 'Hedefinize ulaştınız';
+    if(t === 'roundabout' || t === 'rotary'){
+      const exit = step.maneuver.exit_number || step.maneuver.exit || '';
+      return `Döner kavşağa girin${exit ? ', ' + exit + '. çıkıştan çıkın' : ''}`;
+    }
+    const modMap = {
+      'left':'Sola dönün','right':'Sağa dönün','straight':'Düz devam edin',
+      'slight left':'Hafif sola dönün','slight right':'Hafif sağa dönün',
+      'sharp left':'Keskin sola dönün','sharp right':'Keskin sağa dönün',
+      'uturn':'U dönüşü yapın'
+    };
+    if(t === 'turn' || t === 'end of road' || t === 'fork') return (modMap[m] || 'Devam edin') + streetPart;
+    if(t === 'merge') return 'Ana yola katılın' + streetPart;
+    if(t === 'new name' || t === 'continue') return 'Düz devam edin' + streetPart;
+    if(t === 'ramp' || t === 'on ramp' || t === 'off ramp') return 'Rampaya girin' + streetPart;
+    return 'Devam edin' + streetPart;
+  }
+
+  async function startNavigation(){
+    if(!lastDestination || !userLatLng){ alert('Önce konumunuzu ve hedefi belirleyin.'); return; }
+    try{
+      const url = `https://router.project-osrm.org/route/v1/driving/${userLatLng.lng},${userLatLng.lat};${lastDestination.lon},${lastDestination.lat}?overview=full&geometries=geojson&steps=true`;
+      const res = await fetch(url);
+      const data = await res.json();
+      if(!data.routes || data.routes.length === 0){ alert('Rota bulunamadı.'); return; }
+      const route = data.routes[0];
+
+      if(routeLine) map.removeLayer(routeLine);
+      const coords = route.geometry.coordinates.map(c => [c[1], c[0]]);
+      routeLine = L.polyline(coords, { color:'#0a84ff', weight:6, opacity:0.85 }).addTo(map);
+      map.fitBounds(routeLine.getBounds(), { padding:[30,30] });
+
+      navSteps = [];
+      route.legs[0].steps.forEach(step => {
+        navSteps.push({
+          text: stepToTurkish(step),
+          distance: step.distance,
+          lat: step.maneuver.location[1],
+          lon: step.maneuver.location[0]
+        });
+      });
+      navStepIndex = 0;
+      navActive = true;
+      document.getElementById('navCard').style.display = 'flex';
+      renderNavSteps();
+      speak(navSteps[0].text);
+    } catch(e){
+      alert('Rota hesaplanırken bir sorun oluştu. İnternet bağlantınızı kontrol edin veya "Apple Haritalar" ile devam edin.');
+    }
+  }
+
+  function renderNavSteps(){
+    const el = document.getElementById('navSteps');
+    el.innerHTML = '';
+    navSteps.forEach((s, i) => {
+      const div = document.createElement('div');
+      div.textContent = s.text + (s.distance > 0 ? ` — ${Math.round(s.distance)} m` : '');
+      if(i === navStepIndex) div.className = 'active-step';
+      el.appendChild(div);
+    });
+    document.getElementById('navInstruction').textContent = navSteps[navStepIndex] ? navSteps[navStepIndex].text : 'Hedefinize ulaştınız';
+    const remaining = navSteps.slice(navStepIndex).reduce((sum, s) => sum + s.distance, 0);
+    document.getElementById('navSub').textContent = remaining > 0 ? `Kalan: ${(remaining/1000).toFixed(1)} km` : '';
+  }
+
+  function checkRouteProgress(){
+    if(!navActive || !userLatLng || navStepIndex >= navSteps.length) return;
+    const next = navSteps[navStepIndex];
+    const d = haversine(userLatLng.lat, userLatLng.lng, next.lat, next.lon);
+    if(d < 40){
+      navStepIndex++;
+      if(navStepIndex < navSteps.length){
+        renderNavSteps();
+        speak(navSteps[navStepIndex].text);
+      } else {
+        renderNavSteps();
+        speak('Hedefinize ulaştınız');
+        navActive = false;
+      }
+    }
+  }
+
+  function speak(text){
+    if(!('speechSynthesis' in window)) return;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'tr-TR';
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  }
+
+  function stopNavigation(){
+    navActive = false;
+    navSteps = [];
+    navStepIndex = 0;
+    if(routeLine){ map.removeLayer(routeLine); routeLine = null; }
+    document.getElementById('navCard').style.display = 'none';
+    speechSynthesis.cancel();
+  }
+
+  // --- Basit müzik çalar ---
   const audioEl = document.getElementById('audioEl');
   const fileInput = document.getElementById('fileInput');
   let playlist = [], currentIndex = 0;
